@@ -7,7 +7,7 @@ import {
   api,
   toast,
   empty,
-} from "./core.js?v=20261221-invoice-history";
+} from "./core.js?v=20261222-invoice-number";
 import {
   dashboard,
   masters,
@@ -22,12 +22,12 @@ import {
   backupInitialization,
   auditPage,
   reminders,
-} from "./pages.js?v=20261221-invoice-history";
+} from "./pages.js?v=20261222-invoice-number";
 import {
   invoiceEditor,
   clearBrowserDraft,
-} from "./invoice.js?v=20261221-invoice-history";
-import { closeCalendar } from "./calendar.js?v=20261221-invoice-history";
+} from "./invoice.js?v=20261222-invoice-number";
+import { closeCalendar } from "./calendar.js?v=20261222-invoice-number";
 
 const routes = [
   ["dashboard", "Dashboard", "/", "D"],

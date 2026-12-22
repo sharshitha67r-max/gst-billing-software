@@ -63,7 +63,7 @@ See [calculation rules](docs/CALCULATIONS.md), [data format and import notes](do
 - Rates include GST; default GST is 18%, split into CGST and SGST.
 - The legacy “Discount” column is a configurable label for taxable value. Real discounts are a separate, optional feature.
 - Final calculations run on the server; the browser displays the server result.
-- Invoice numbers are allocated in a locked database transaction and remain unique. Invoice History has Edit controls for the number and status, a link to the full invoice editor, and a Delete action requiring typed confirmation. Deleting an invoice removes its lines and receipt records, keeps its audit entry, and does not rewind the numbering sequence.
+- New invoice includes an editable invoice number field. Enter a custom number or leave it blank for automatic allocation when finalized. Custom numbers are retained by draft auto-save, checked for uniqueness in the locked save transaction, and used on the saved invoice and PDF. Invoice History has Edit controls for the number and status, a link to the full invoice editor, and a Delete action requiring typed confirmation. Deleting an invoice removes its lines and receipt records, keeps its audit entry, and does not rewind the numbering sequence.
 - Saved invoices retain customer, product and business/print snapshots. Editing a master does not rewrite an invoice.
 - Customer and item edit dialogs include a confirmed Delete action. Saved invoice details and payment records remain intact when a master is deleted.
 - Dates use **dd/mm/yyyy** in entry fields, lists, PDFs and Excel exports. Storage, APIs and JSON backups retain ISO dates.

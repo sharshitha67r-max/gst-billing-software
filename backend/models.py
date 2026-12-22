@@ -48,6 +48,7 @@ class Line(Payload):
 
 class Invoice(Payload):
     customer_id: str | None
+    number: str | None = Field(default=None, max_length=80)
     invoice_date: str = Field(max_length=10)
     due_date: str | None = Field(default=None, max_length=10)
     lines: list[Line] = Field(min_length=1, max_length=500)

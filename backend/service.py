@@ -179,6 +179,14 @@ def save_invoice(payload, actor, identifier=None):
             final=data["finalize"]
             customer_snapshot=json.dumps(customer)
             business_snapshot=json.dumps(conf)
+        if "number" in payload.model_fields_set:
+            number = (data["number"] or "").strip() or None
+            if not number and old and old["number"] and final:
+                raise BillingError("Enter an invoice number")
+        if number and re.search(r"[\x00-\x1f\x7f]", number):
+            raise BillingError("Invoice number must be on one line")
+        if number and db.execute("SELECT 1 FROM invoices WHERE number=? AND id<>?", (number, identifier)).fetchone():
+            raise BillingError("Invoice number already exists. Choose a different number")
         paid=db.execute("SELECT coalesce(sum(amount),0) FROM payments WHERE invoice_id=? AND voided=0",(identifier,)).fetchone()[0]
         if totals["total"]<paid:
             raise BillingError("Invoice total cannot be less than recorded payments")

@@ -894,7 +894,7 @@ dialog::backdrop {
 }
 .invoice-meta {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
+  grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(140px, 1fr));
   gap: 20px;
 }
 .customer-details {
@@ -1245,6 +1245,9 @@ dialog::backdrop {
   }
   .grid-two {
     grid-template-columns: 1fr;
+  }
+  .invoice-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .invoice-bottom {
     gap: 30px;

@@ -1,10 +1,10 @@
-import { displayDate, parseDate } from "./dates.js?v=20261221-invoice-history";
-import { bindCalendar } from "./calendar.js?v=20261221-invoice-history";
+import { displayDate, parseDate } from "./dates.js?v=20261222-invoice-number";
+import { bindCalendar } from "./calendar.js?v=20261222-invoice-number";
 export {
   displayDate,
   displayDateTime,
   reportDate,
-} from "./dates.js?v=20261221-invoice-history";
+} from "./dates.js?v=20261222-invoice-number";
 
 export const state = {
   owner: null,

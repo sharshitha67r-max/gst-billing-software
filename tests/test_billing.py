@@ -108,6 +108,75 @@ def test_unique_numbering_under_concurrent_saves(client):
     assert sorted(map(int,numbers))==list(range(1,16))
 
 
+def test_custom_number_survives_draft_edit_and_finalization(client):
+    payload=invoice_payload(client,number='  SVS/CUSTOM/009  ',finalize=False)
+    result=client.post('/api/invoices',json=payload)
+    assert result.status_code==200,result.text
+    draft=result.json()
+    assert draft['number']=='SVS/CUSTOM/009' and draft['status']=='Draft'
+    changed=client.put('/api/invoices/'+draft['id'],json={**payload,'number':'SVS/CUSTOM/010','version':draft['version']})
+    assert changed.status_code==200,changed.text
+    final_payload={k:v for k,v in payload.items() if k!='number'}
+    final=client.put('/api/invoices/'+draft['id'],json={**final_payload,'finalize':True,'version':changed.json()['version']})
+    assert final.status_code==200,final.text
+    assert final.json()['number']=='SVS/CUSTOM/010' and final.json()['status']=='Unpaid'
+    assert client.get('/api/invoices/'+draft['id']).json()['number']=='SVS/CUSTOM/010'
+    pdf=client.get('/api/invoices/'+draft['id']+'/pdf')
+    assert 'SVS/CUSTOM/010' in ''.join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.content)).pages)
+
+
+def test_editor_number_changes_preserve_receipts_and_reject_duplicates(client):
+    payload=invoice_payload(client,number='CUSTOM-1')
+    invoice=client.post('/api/invoices',json=payload).json()
+    receipt=client.post('/api/payments',json={'invoice_id':invoice['id'],'payment_date':'2026-10-19','amount':'1000','method':'Cash','idempotency_key':str(uuid.uuid4())}).json()
+    other=client.post('/api/invoices',json={**payload,'number':'CUSTOM-2'}).json()
+    failed=client.put('/api/invoices/'+invoice['id'],json={**payload,'number':other['number'],'version':receipt['version'],'notes':'Must not persist'})
+    assert failed.status_code==400 and 'already exists' in failed.json()['detail']
+    unchanged=client.get('/api/invoices/'+invoice['id']).json()
+    assert unchanged==receipt
+    changed=client.put('/api/invoices/'+invoice['id'],json={**payload,'number':'CUSTOM-3','version':receipt['version']})
+    assert changed.status_code==200,changed.text
+    assert changed.json()['number']=='CUSTOM-3'
+    assert changed.json()['paid']==100000 and changed.json()['balance']==516000
+    assert changed.json()['payments']==receipt['payments']
+    assert changed.json()['customer_snapshot']==invoice['customer_snapshot']
+    assert client.put('/api/invoices/'+invoice['id'],json={**payload,'number':'CUSTOM-4','version':receipt['version']}).status_code==400
+
+
+def test_custom_numbers_are_validated_and_automatic_numbers_skip_them(client):
+    payload=invoice_payload(client)
+    for number in ['BAD\nNUMBER','BAD\x00NUMBER','x'*81]:
+        assert client.post('/api/invoices',json={**payload,'number':number}).status_code in {400,422}
+    custom=client.post('/api/invoices',json={**payload,'number':'1'}).json()
+    duplicate=client.post('/api/invoices',json={**payload,'number':'1','finalize':False})
+    assert duplicate.status_code==400 and 'already exists' in duplicate.json()['detail']
+    automatic=client.post('/api/invoices',json={**payload,'number':'   '}).json()
+    assert automatic['number']=='2'
+    assert client.post('/api/invoices',json={**payload,'number':'999'}).status_code==200
+    assert client.post('/api/invoices',json=payload).json()['number']=='3'
+    assert client.put('/api/invoices/'+custom['id'],json={**payload,'number':'','version':custom['version']}).status_code==400
+    assert client.get('/api/invoices/'+custom['id']).json()['number']=='1'
+    assert client.get('/api/invoices').json()['total']==4
+
+
+def test_custom_number_can_be_cleared_on_draft(client):
+    payload=invoice_payload(client,number='DRAFT-ONLY',finalize=False)
+    draft=client.post('/api/invoices',json=payload).json()
+    cleared=client.put('/api/invoices/'+draft['id'],json={**payload,'number':None,'version':draft['version']})
+    assert cleared.status_code==200,cleared.text
+    assert cleared.json()['number'] is None
+    final=client.put('/api/invoices/'+draft['id'],json={**payload,'number':None,'finalize':True,'version':cleared.json()['version']})
+    assert final.status_code==200 and final.json()['number']=='1'
+
+
+def test_concurrent_custom_number_is_reserved_once(client):
+    payload=invoice_payload(client,number='SHARED-1')
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        responses=list(pool.map(lambda _:client.post('/api/invoices',json=payload),range(4)))
+    assert sorted(r.status_code for r in responses)==[200,400,400,400]
+    assert client.get('/api/invoices').json()['total']==1
+
+
 def test_financial_year_reset_stays_unique(client):
     client.put('/api/settings',json={'invoice_prefix':'SVS/','reset_financial_year':True,'number_padding':3})
     payload=invoice_payload(client)

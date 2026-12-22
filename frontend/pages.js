@@ -26,7 +26,7 @@ import {
   formData,
   invoiceTable,
   printInvoice,
-} from "./core.js?v=20261221-invoice-history";
+} from "./core.js?v=20261222-invoice-number";
 
 const newButton = (label, action, id) =>
   `<button class="primary" ${id ? 'id="' + id + '"' : ""} ${action ? 'data-action="' + action + '"' : ""}>${icon("plus")}${label}</button>`;
