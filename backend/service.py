@@ -209,6 +209,69 @@ def save_invoice(payload, actor, identifier=None):
         return invoice_dict(db,identifier)
 
 
+def update_invoice_history(identifier, payload, actor):
+    data = payload.model_dump()
+    with connection(True) as db:
+        old = invoice_dict(db, identifier)
+        if data["version"] != old["version"]:
+            raise BillingError("This invoice changed in another window. Reload it before saving")
+        target = data["status"]
+        number = (data["number"] or "").strip() or None
+        if number and re.search(r"[\x00-\x1f\x7f]", number):
+            raise BillingError("Invoice number must be on one line")
+        if not number and target != "Draft":
+            if old["number"]:
+                raise BillingError("Enter an invoice number")
+            number = next_number(db, settings(db), old["invoice_date"])
+        if number and db.execute("SELECT 1 FROM invoices WHERE number=? AND id<>?", (number, identifier)).fetchone():
+            raise BillingError("Invoice number already exists. Choose a different number")
+        if target not in {"Draft", "Cancelled"} and old["total"] <= 0:
+            raise BillingError("A finalized invoice must have a positive total")
+        if target in {"Draft", "Unpaid", "Cancelled"} and old["paid"]:
+            raise BillingError("Void the recorded payments before changing this invoice to " + target)
+        if target == "Cancelled" and old["status"] != "Cancelled" and len(data["reason"].strip()) < 3:
+            raise BillingError("Enter a reason for cancelling the invoice")
+        addition = 0
+        if target == "Paid":
+            addition = old["total"] - old["paid"]
+        elif target == "Partially Paid":
+            addition = paise(data["payment_amount"]) if data["payment_amount"] not in (None, "") else 0
+            if addition < 0 or not 0 < old["paid"] + addition < old["total"]:
+                raise BillingError("Enter a payment below the remaining balance, or choose Paid for a full payment")
+        elif data["payment_amount"] not in (None, ""):
+            raise BillingError("Payments can only be recorded for Paid or Partially Paid status")
+        if addition < 0:
+            raise BillingError("Recorded payments exceed this invoice total")
+        payment_id = None
+        if addition:
+            payment_date = valid_date(data["payment_date"], "payment date")
+            if payment_date < old["invoice_date"]:
+                raise BillingError("Payment date cannot precede invoice date")
+            payment_id = str(uuid.uuid4())
+            timestamp = now()
+            db.execute("INSERT INTO payments(id,invoice_id,payment_date,amount,method,reference,notes,voided,created_at,updated_at) VALUES(?,?,?,?,?,?,?,0,?,?)",
+                       (payment_id, identifier, payment_date, addition, data["payment_method"], data["payment_reference"], "Receipt recorded while changing invoice status", timestamp, timestamp))
+            audit(db, actor, "Payment added", payment_id, {"invoice_id":identifier,"amount":addition,"source":"Invoice history status change"})
+        db.execute("UPDATE invoices SET number=?,status=?,version=version+1,updated_at=? WHERE id=?",
+                   (number, target, now(), identifier))
+        audit(db, actor, "Invoice number/status updated", identifier,
+              {"before":{"number":old["number"],"status":old["status"]},"after":{"number":number,"status":target},"reason":data["reason"],"payment_id":payment_id})
+        return invoice_dict(db, identifier)
+
+
+def delete_invoice(identifier, version, actor):
+    with connection(True) as db:
+        old = invoice_dict(db, identifier)
+        if version != old["version"]:
+            raise BillingError("This invoice changed in another window. Reload it before deleting")
+        db.execute("DELETE FROM payments WHERE invoice_id=?", (identifier,))
+        db.execute("DELETE FROM invoice_items WHERE invoice_id=?", (identifier,))
+        db.execute("DELETE FROM invoices WHERE id=?", (identifier,))
+        audit(db, actor, "Invoice deleted", identifier,
+              {"number":old["number"],"status":old["status"],"total":old["total"],"paid":old["paid"],"deleted_lines":len(old["lines"]),"deleted_payments":len(old["payments"])})
+    return {"deleted":True,"id":identifier}
+
+
 def invoice_list(q="",start="",end="",status="",customer_id="",page=1,page_size=50):
     where,params=["1=1"],[]
     if start:

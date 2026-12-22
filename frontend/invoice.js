@@ -17,8 +17,8 @@ import {
   autocomplete,
   confirmLeave,
   printInvoice,
-} from "./core.js?v=20261019-sidebar-calendar";
-import { customerModal } from "./pages.js?v=20261019-sidebar-calendar";
+} from "./core.js?v=20261221-invoice-history";
+import { customerModal } from "./pages.js?v=20261221-invoice-history";
 
 const STORAGE = "svs.invoice.draft.v1";
 const blank = () => ({

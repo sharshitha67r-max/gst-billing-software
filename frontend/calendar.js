@@ -1,4 +1,4 @@
-import { displayDate, parseDate } from "./dates.js?v=20261019-sidebar-calendar";
+import { displayDate, parseDate } from "./dates.js?v=20261221-invoice-history";
 
 const months = [
   "January",

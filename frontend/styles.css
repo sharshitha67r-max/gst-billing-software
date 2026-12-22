@@ -1543,3 +1543,15 @@ dialog::backdrop {
   padding: 5px 8px;
   font-size: 11px;
 }
+
+.history-payment {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin: 16px 0;
+  padding: 14px;
+}
+.history-payment legend {
+  font-size: 12px;
+  color: var(--teal);
+  padding: 0 5px;
+}

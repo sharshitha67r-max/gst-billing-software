@@ -87,3 +87,18 @@ class BackupConfirm(Payload):
 
 class DeleteConfirm(Payload):
     confirmation: Literal["DELETE"]
+
+
+class InvoiceHistoryUpdate(Payload):
+    number: str | None = Field(default=None, max_length=80)
+    status: Literal["Draft", "Unpaid", "Partially Paid", "Paid", "Cancelled"]
+    version: int = Field(ge=1)
+    payment_amount: str | None = Field(default=None, max_length=30)
+    payment_date: str | None = Field(default=None, max_length=10)
+    payment_method: Literal["Cash", "UPI", "Bank Transfer", "Cheque", "Other"] = "Other"
+    payment_reference: str = Field(default="", max_length=200)
+    reason: str = Field(default="", max_length=1000)
+
+
+class InvoiceDeleteConfirm(DeleteConfirm):
+    version: int = Field(ge=1)

@@ -13,6 +13,7 @@ from . import auth, service, transfers
 from .database import initialize, connection, settings, audit, now
 from .money import BillingError, calculate
 from .models import Login, Customer, Item, Invoice, Calculation, Payment, Reason, ImportCommit, BackupConfirm, DeleteConfirm
+from .models import InvoiceHistoryUpdate, InvoiceDeleteConfirm
 from .dates import report_date
 from .documents import invoice_pdf, report_pdf
 from .cloud_database import CloudDatabaseError
@@ -249,6 +250,16 @@ def edit_invoice(identifier:str,data:Invoice,owner=Depends(auth.require_owner)):
 @app.post("/api/invoices/{identifier}/cancel")
 def cancel(identifier:str,data:Reason,owner=Depends(auth.require_owner)):
     return service.cancel_invoice(identifier,data.reason,owner["email"])
+
+
+@app.patch("/api/invoices/{identifier}/details")
+def update_invoice_history(identifier:str,data:InvoiceHistoryUpdate,owner=Depends(auth.require_owner)):
+    return service.update_invoice_history(identifier,data,owner["email"])
+
+
+@app.delete("/api/invoices/{identifier}")
+def delete_invoice(identifier:str,data:InvoiceDeleteConfirm,owner=Depends(auth.require_owner)):
+    return service.delete_invoice(identifier,data.version,owner["email"])
 
 
 @app.get("/api/invoices/{identifier}/pdf")

@@ -1,10 +1,10 @@
 # Verification
 
-Checked on 19 October 2026.
+Latest update checked on 21 December 2026. Earlier import and hosting checks below were completed in October 2026.
 
 ## Automated checks
 
-- 53 Python checks passed, including the billing suite against local SQLite and the official remote driver through a SQLite-backed Hrana v3 protocol peer.
+- 65 Python checks passed, including the billing suite against local SQLite and the official remote driver through a SQLite-backed Hrana v3 protocol peer.
 - Five JavaScript date/calendar checks passed, covering day/month order, leap years, invalid dates, optional dates, calendar month boundaries and explicit date-entry formatting.
 - All six frontend JavaScript modules passed Node syntax checks.
 - `pip check` reported no broken installed dependencies.
@@ -39,6 +39,12 @@ Customers and items can be deleted from their edit dialogs after confirmation. D
 ## Sidebar and calendar controls
 
 The sidebar can be collapsed fully or expanded from the header without rerendering the invoice editor. Its choice is stored in this browser and was verified in a new tab. Navigation links show names only. Local browser checks verified that typed invoice descriptions survive collapse/expand and that invoice-date and due-date calendar selections populate dd/mm/yyyy values. The calendar popup was visually inspected; month selection, selected-day feedback and closing after selection were checked. Five date/calendar tests and the 53 Python checks passed. Updated asset URLs and revalidation prevent old sidebar code from being mixed with new date controls after deployment.
+
+## Invoice history controls
+
+History rows now expose Edit and Delete. Owners can change invoice numbers/statuses, open the full invoice editor, or delete the entire invoice after typed confirmation. Metadata edits and deletions reject stale versions and require owner authentication, CSRF and same-origin validation. Invoice numbers remain unique. Paid/Partially Paid updates record receipts atomically; unpaid/draft/cancelled transitions reject existing active receipts rather than silently overriding balances. Historical invoice metadata can also be corrected without inventing tax or item details.
+
+Checks cover duplicate-number rejection, preserving snapshots and line items, PDF/Excel use of the corrected number, receipt/balance consistency, atomic rollback after invalid input, cancellation/reopening, draft finalization, deletion of related lines/receipts without affecting other invoices/masters, retained audit records and unchanged automatic numbering after deletion. Local browser checks changed a synthetic invoice number, marked it Paid with a receipt, and verified that an incorrect deletion confirmation leaves it intact. Production invoices were not modified for testing.
 
 ## Cloud database verification
 The tests exercise write batching, dependent-step cancellation and atomic rollback on a constraint conflict; persistence across new remote connections; rejection of an expired transaction before any write can fall through to autocommit; network failures without retries; rejection of plaintext credential transport; private full backups; and Secure cookies/HSTS on Render. Incomplete Turso credentials fail closed without creating a local database. The same invoice, payment, reporting, import and PDF scenarios run through both database backends.

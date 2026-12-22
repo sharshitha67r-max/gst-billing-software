@@ -26,7 +26,7 @@ import {
   formData,
   invoiceTable,
   printInvoice,
-} from "./core.js?v=20261019-sidebar-calendar";
+} from "./core.js?v=20261221-invoice-history";
 
 const newButton = (label, action, id) =>
   `<button class="primary" ${id ? 'id="' + id + '"' : ""} ${action ? 'data-action="' + action + '"' : ""}>${icon("plus")}${label}</button>`;
@@ -255,6 +255,109 @@ export async function profile(root, kind, id) {
       : itemModal(d, () => profile(root, kind, id));
 }
 
+export function invoiceDeleteDialog(invoice, onDeleted) {
+  const title = invoice.number || "draft";
+  const dialog = modal(
+    "Delete invoice " + title + "?",
+    `<div class="inline-note">${esc(invoice.customer_snapshot.name)} · <strong>${money(invoice.total)}</strong></div><p>This permanently deletes this invoice, its <strong>${invoice.lines.length}</strong> item lines and <strong>${invoice.payments.length}</strong> payment records. Customer and item lists will be kept. This cannot be undone in the app.</p><p class="help"><a href="/api/backup">Download a full backup before deleting</a></p>${field("Type DELETE to confirm", "confirmation", "", { required: true, max: 6, autocomplete: "off" })}`,
+    {
+      save: "Delete invoice",
+      onSave: async (form) => {
+        const confirmation = formData(form).confirmation;
+        if (confirmation !== "DELETE")
+          throw new Error("Type DELETE to confirm this invoice deletion");
+        await api("/api/invoices/" + invoice.id, {
+          method: "DELETE",
+          body: { confirmation, version: invoice.version },
+        });
+        toast("Invoice deleted");
+        await onDeleted();
+      },
+    },
+  );
+  $("[type=submit]", dialog).classList.add("danger");
+  return dialog;
+}
+
+export function invoiceHistoryEditor(invoice, onSaved) {
+  const title = invoice.number || "draft";
+  const balance = invoice.total - invoice.paid;
+  const date = today() < invoice.invoice_date ? invoice.invoice_date : today();
+  const statuses = ["Draft", "Unpaid", "Partially Paid", "Paid", "Cancelled"];
+  const body = `<div class="inline-note info">${esc(invoice.customer_snapshot.name)} · Total <strong>${money(invoice.total)}</strong> · Received <strong>${money(invoice.paid)}</strong></div><div class="form-grid">${field("Invoice number", "number", invoice.number || "", { max: 80, full: true, help: "Each invoice number must be unique. New invoices keep the numbering sequence in Settings." })}<label class="field span-two"><span>Status</span><select name="status">${statuses.map((status) => `<option ${status === invoice.status ? "selected" : ""}>${status}</option>`).join("")}</select></label></div><div data-status-note class="help" style="margin:12px 0"></div><fieldset class="history-payment" data-history-payment hidden><legend>Record received payment</legend><div class="form-grid"><div data-partial-amount>${field("Additional amount received (₹)", "payment_amount", "", { type: "number", min: ".01", step: ".01" })}</div>${field("Payment date", "payment_date", date, { type: "date" })}<label class="field"><span>Payment method</span><select name="payment_method">${["Cash", "UPI", "Bank Transfer", "Cheque", "Other"].map((method) => `<option ${method === "Other" ? "selected" : ""}>${method}</option>`).join("")}</select></label>${field("Payment reference (optional)", "payment_reference", "", { max: 200 })}</div></fieldset><div data-cancel-reason hidden>${field("Reason for cancellation", "reason", "", { textarea: true, max: 1000 })}</div>${!invoice.historical && invoice.status !== "Cancelled" ? `<p class="help"><a href="/invoices/${invoice.id}/edit" data-full-editor>Edit invoice items, date and amounts →</a></p>` : ""}<p class="help"><a href="/invoices/${invoice.id}" data-payment-details>View invoice and payment details →</a></p>`;
+  const dialog = modal("Edit invoice " + title, body, {
+    save: "Save changes",
+    onSave: async (form) => {
+      const values = formData(form);
+      const result = await api(`/api/invoices/${invoice.id}/details`, {
+        method: "PATCH",
+        body: {
+          number: values.number || null,
+          status: values.status,
+          version: invoice.version,
+          payment_amount:
+            values.status === "Partially Paid"
+              ? values.payment_amount || null
+              : null,
+          payment_date: values.payment_date || null,
+          payment_method: values.payment_method || "Other",
+          payment_reference: values.payment_reference || "",
+          reason: values.reason || "",
+        },
+      });
+      toast("Invoice " + (result.number || "draft") + " updated");
+      await onSaved();
+    },
+  });
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "danger delete-master";
+  remove.textContent = "Delete invoice";
+  remove.onclick = () =>
+    invoiceDeleteDialog(invoice, () => state.navigate("/invoices"));
+  $(".modal-foot", dialog).prepend(remove);
+  function updateFields() {
+    const status = $("[name=status]", dialog).value;
+    const recordPayment =
+      (status === "Paid" && balance > 0) || status === "Partially Paid";
+    const payment = $("[data-history-payment]", dialog);
+    payment.hidden = !recordPayment;
+    payment.disabled = !recordPayment;
+    $("[data-partial-amount]", dialog).hidden = status !== "Partially Paid";
+    $("[name=payment_amount]", dialog).disabled = status !== "Partially Paid";
+    $("[name=payment_amount]", dialog).required =
+      status === "Partially Paid" && invoice.paid === 0;
+    $("[name=payment_date]", dialog).required = recordPayment;
+    $("[data-cancel-reason]", dialog).hidden = status !== "Cancelled";
+    $("[name=reason]", dialog).disabled = status !== "Cancelled";
+    $("[name=reason]", dialog).required =
+      status === "Cancelled" && invoice.status !== "Cancelled";
+    $("[name=number]", dialog).required =
+      status !== "Draft" && !!invoice.number;
+    $("[data-status-note]", dialog).textContent =
+      status === "Paid" && balance > 0
+        ? `Saving will record the remaining ${money(balance)} as a received payment. This only records a receipt; no money is transferred.`
+        : status === "Partially Paid"
+          ? balance <= 0
+            ? "Recorded payments already cover the full total. Correct or void them in payment details before choosing Partially Paid."
+            : `Enter an additional payment below ${money(balance)}. Leave it blank to keep an existing partial payment.`
+          : ["Draft", "Unpaid", "Cancelled"].includes(status) &&
+              invoice.paid > 0
+            ? "Void the recorded payments in payment details before choosing this status."
+            : "Changing the number or status keeps the invoice items, amounts and customer details.";
+  }
+  $("[name=status]", dialog).onchange = updateFields;
+  for (const link of $$("[data-full-editor],[data-payment-details]", dialog)) {
+    link.onclick = async (event) => {
+      event.preventDefault();
+      dialog.close();
+      await state.navigate(link.getAttribute("href"));
+    };
+  }
+  updateFields();
+  return dialog;
+}
+
 export async function history(root) {
   let page = 1,
     seq = 0;
@@ -284,8 +387,37 @@ export async function history(root) {
     });
     const data = await api("/api/invoices?" + params);
     if (current !== seq || !root.isConnected) return;
+    const lastPage = Math.max(1, Math.ceil(data.total / data.page_size));
+    if (page > lastPage) {
+      page = lastPage;
+      return load();
+    }
     const panel = $("#invoice-list", root);
-    panel.innerHTML = invoiceTable(data.rows);
+    panel.innerHTML = invoiceTable(data.rows, { editable: true });
+    for (const button of $$("[data-history-edit]", panel)) {
+      button.onclick = async () => {
+        try {
+          invoiceHistoryEditor(
+            await api("/api/invoices/" + button.dataset.historyEdit),
+            load,
+          );
+        } catch (error) {
+          toast(error.message, true);
+        }
+      };
+    }
+    for (const button of $$("[data-history-delete]", panel)) {
+      button.onclick = async () => {
+        try {
+          invoiceDeleteDialog(
+            await api("/api/invoices/" + button.dataset.historyDelete),
+            load,
+          );
+        } catch (error) {
+          toast(error.message, true);
+        }
+      };
+    }
     pager(
       data,
       (p) => {
@@ -361,7 +493,7 @@ export async function invoiceDetail(root, id) {
     pageHeader(
       d.number ? "Invoice " + d.number : "Draft invoice",
       displayDate(d.invoice_date) + " · " + c.name,
-      `<a href="/api/invoices/${id}/pdf"><button>${icon("download")}Download PDF</button></a><button id="print-invoice">${icon("print")}Print</button>`,
+      `<a href="/api/invoices/${id}/pdf"><button>${icon("download")}Download PDF</button></a><button id="print-invoice">${icon("print")}Print</button><button id="edit-invoice-history">${icon("edit")}Edit number / status</button><button id="delete-invoice-history" class="danger">Delete invoice</button>`,
       "SALES",
     ) +
     (d.historical
@@ -369,6 +501,10 @@ export async function invoiceDetail(root, id) {
       : "") +
     `<div class="panel"><div class="detail-header"><div><div class="eyebrow">${esc(d.business_snapshot.business_name)}</div><h2>TAX INVOICE</h2><span class="mono">${esc(d.number || "Number assigned when finalized")}</span></div><div>${badge(d.status)}<p class="help">${d.due_date ? "Due " + displayDate(d.due_date) : ""}</p></div></div><div class="summary-grid"><div><label>Bill to</label><p><strong>${esc(c.name)}</strong><br>${esc([c.place, [c.city, c.state, c.pincode].filter(Boolean).join(", ")].filter(Boolean).join("\n"))}</p></div><div><label>Contact</label><p>${esc(c.phone || "—")}<br>${esc(c.gstin || "No GSTIN supplied")}</p></div><div><label>Payment summary</label><p>Invoice total: ${money(d.total)}<br>Amount paid: ${money(d.paid)}<br><strong>Balance due: ${money(d.balance)}</strong></p></div></div>${d.lines.length ? `<div class="table-scroll"><table><thead><tr><th>Sl.</th><th>Description of goods</th><th class="number">Quantity</th><th class="number">Rate</th><th class="number">Amount</th><th class="number">${taxLabel}</th></tr></thead><tbody>${d.lines.map((l, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(l.description)}${l.discount ? `<p class="help">Discount ${esc(l.discount_percent)}%: ${money(l.discount)}</p>` : ""}</td><td class="number">${esc(l.quantity)}</td><td class="number">${money(l.unit_price)}</td><td class="number">${money(l.amount)}</td><td class="number muted">${money(l.taxable)}</td></tr>`).join("")}</tbody></table></div>` : ""}<div class="invoice-bottom"><div class="detail-notes">${esc(d.amount_words)}<br><br><strong>Terms</strong><br>${esc(d.terms || d.business_snapshot.terms)}${d.notes ? "<br><br><strong>Notes</strong><br>" + esc(d.notes) : ""}</div><div class="totals">${!d.historical ? `<div><span>Taxable total</span><strong>${money(d.taxable)}</strong></div>${d.tax_groups.map((g) => `<div><span>CGST ${+g.gst_rate / 2}%</span><strong>${money(g.cgst)}</strong></div><div><span>SGST ${+g.gst_rate / 2}%</span><strong>${money(g.sgst)}</strong></div>`).join("")}${d.rounding ? `<div><span>Rounding adjustment</span><strong>${money(d.rounding)}</strong></div>` : ""}` : ""}<div class="grand"><span>Grand total</span><span>${money(d.total)}</span></div></div></div><div class="invoice-footer"><span class="save-state">Saved ${esc(displayDateTime(d.updated_at))} UTC</span><div class="actions">${available && !d.historical ? `<a href="/invoices/${id}/edit"><button>${icon("edit")}${d.status === "Draft" ? "Continue draft" : "Edit invoice"}</button></a><a href="/invoices/new?duplicate=${id}"><button>${icon("copy")}Duplicate</button></a>` : ""}${!["Draft", "Cancelled", "Paid"].includes(d.status) ? '<button class="primary" id="record-payment">' + icon("payments") + "Record payment</button>" : ""}${available ? '<button class="danger" id="cancel-invoice">Cancel invoice</button>' : ""}</div></div></div><div class="panel"><div class="panel-head"><h2>Payments</h2><span class="subtitle">${money(d.paid)} received</span></div>${d.payments.length ? `<div class="table-scroll"><table><thead><tr><th>Date</th><th>Method</th><th>Reference</th><th class="number">Amount</th><th></th></tr></thead><tbody>${d.payments.map((p) => `<tr><td>${displayDate(p.payment_date)}</td><td>${esc(p.method)} ${p.voided ? badge("Voided") : ""}</td><td class="muted">${esc(p.reference || "—")}</td><td class="number">${money(p.amount)}</td><td><div class="row-actions">${!p.voided ? `<button class="small" data-edit-payment="${p.id}">Edit</button><button class="small danger" data-void-payment="${p.id}">Void</button>` : ""}</div></td></tr>`).join("")}</tbody></table></div>` : empty("No payments recorded")}</div>`;
   $("#print-invoice", root).onclick = () => printInvoice(id);
+  $("#edit-invoice-history", root).onclick = () =>
+    invoiceHistoryEditor(d, () => invoiceDetail(root, id));
+  $("#delete-invoice-history", root).onclick = () =>
+    invoiceDeleteDialog(d, () => state.navigate("/invoices"));
   $("#record-payment", root)?.addEventListener("click", () =>
     paymentModal(d, () => invoiceDetail(root, id)),
   );

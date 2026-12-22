@@ -1,10 +1,10 @@
-import { displayDate, parseDate } from "./dates.js?v=20261019-sidebar-calendar";
-import { bindCalendar } from "./calendar.js?v=20261019-sidebar-calendar";
+import { displayDate, parseDate } from "./dates.js?v=20261221-invoice-history";
+import { bindCalendar } from "./calendar.js?v=20261221-invoice-history";
 export {
   displayDate,
   displayDateTime,
   reportDate,
-} from "./dates.js?v=20261019-sidebar-calendar";
+} from "./dates.js?v=20261221-invoice-history";
 
 export const state = {
   owner: null,
@@ -200,17 +200,17 @@ export function confirmLeave() {
 export function formData(form) {
   const data = Object.fromEntries(new FormData(form));
   $$("input[data-date]", form).forEach((input) => {
-    data[input.name] = dateValue(input);
+    if (!input.matches(":disabled")) data[input.name] = dateValue(input);
   });
   return data;
 }
-export function invoiceTable(rows) {
+export function invoiceTable(rows, { editable = false } = {}) {
   if (!rows.length)
     return empty(
       "No invoices yet",
       "Your saved invoices and drafts will appear here.",
     );
-  return `<div class="table-scroll"><table><thead><tr><th>Invoice no.</th><th>Date</th><th>Customer</th><th class="number">Taxable</th><th class="number">Total</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr><td><a href="/invoices/${r.id}" class="mono">${esc(r.number || "DRAFT")}</a>${r.historical ? '<span class="historical">H</span>' : ""}</td><td class="muted no-wrap">${displayDate(r.invoice_date)}</td><td>${esc(r.customer_name || "—")}</td><td class="number muted">${r.historical ? "—" : money(r.taxable)}</td><td class="number strong">${money(r.total)}</td><td>${badge(r.status)}</td><td><a href="/invoices/${r.id}" aria-label="Open invoice ${esc(r.number || "draft")}">${icon("arrow")}</a></td></tr>`).join("")}</tbody></table></div>`;
+  return `<div class="table-scroll"><table><thead><tr><th>Invoice no.</th><th>Date</th><th>Customer</th><th class="number">Taxable</th><th class="number">Total</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr><td><a href="/invoices/${r.id}" class="mono">${esc(r.number || "DRAFT")}</a>${r.historical ? '<span class="historical">H</span>' : ""}</td><td class="muted no-wrap">${displayDate(r.invoice_date)}</td><td>${esc(r.customer_name || "—")}</td><td class="number muted">${r.historical ? "—" : money(r.taxable)}</td><td class="number strong">${money(r.total)}</td><td>${badge(r.status)}</td><td><div class="row-actions"><a href="/invoices/${r.id}" aria-label="Open invoice ${esc(r.number || "draft")}">${icon("arrow")}</a>${editable ? `<button type="button" class="small" data-history-edit="${r.id}" aria-label="Edit invoice ${esc(r.number || "draft")}">${icon("edit")}Edit</button><button type="button" class="small danger" data-history-delete="${r.id}" aria-label="Delete invoice ${esc(r.number || "draft")}">Delete</button>` : ""}</div></td></tr>`).join("")}</tbody></table></div>`;
 }
 export function printInvoice(id, existingWindow = null) {
   const url = `/api/invoices/${id}/pdf?download=false`;

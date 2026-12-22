@@ -331,3 +331,142 @@ def test_day_month_year_in_pdf_and_excel_exports(client):
         dates=[c for row in ws.iter_rows(min_row=2) for c in row if c.is_date]
         assert dates and all(c.number_format=='dd/mm/yyyy' for c in dates)
     assert client.get('/api/invoices/'+invoice['id']).json()['invoice_date']=='2026-10-07'
+
+
+def history_update(client, invoice, **changes):
+    body={'number':invoice['number'],'status':invoice['status'],'version':invoice['version'],**changes}
+    return client.patch('/api/invoices/'+invoice['id']+'/details',json=body)
+
+
+def test_history_number_edit_preserves_invoice_and_rejects_duplicates(client):
+    payload=invoice_payload(client)
+    first=client.post('/api/invoices',json=payload).json()
+    second=client.post('/api/invoices',json=payload).json()
+    assert history_update(client,first,number=second['number']).status_code==400
+    assert history_update(client,first,number='Bad\nnumber').status_code==400
+    result=history_update(client,first,number='SVS/2026/010')
+    assert result.status_code==200,result.text
+    updated=result.json()
+    assert updated['number']=='SVS/2026/010' and updated['version']==first['version']+1
+    for key in ['id','total','taxable','cgst','sgst','lines','customer_snapshot','business_snapshot','payments','invoice_date','status']:
+        assert updated[key]==first[key],key
+    assert history_update(client,first,number='Stale edit').status_code==400
+    assert client.get('/api/invoices?q=SVS%2F2026%2F010').json()['total']==1
+    text='\n'.join(p.extract_text() for p in PdfReader(io.BytesIO(client.get('/api/invoices/'+first['id']+'/pdf').content)).pages)
+    assert 'SVS/2026/010' in text
+    exported=load_workbook(io.BytesIO(client.get('/api/export/invoices').content)).active
+    assert any(r[0].value=='SVS/2026/010' for r in exported.iter_rows(min_row=2))
+
+
+def test_history_status_changes_keep_receipts_and_balances_consistent(client):
+    invoice=client.post('/api/invoices',json=invoice_payload(client)).json()
+    first=history_update(client,invoice,status='Partially Paid',payment_amount='1000',payment_date='2026-10-19',payment_method='UPI',payment_reference='Received reference')
+    assert first.status_code==200,first.text
+    partial=first.json()
+    assert partial['status']=='Partially Paid' and partial['paid']==100000 and partial['balance']==516000
+    assert len(partial['payments'])==1 and partial['payments'][0]['reference']=='Received reference'
+    unchanged=history_update(client,partial,number='Corrected-10').json()
+    assert len(unchanged['payments'])==1
+    assert history_update(client,unchanged,status='Unpaid').status_code==400
+    assert history_update(client,unchanged,status='Draft').status_code==400
+    assert history_update(client,unchanged,status='Cancelled',reason='Correction').status_code==400
+    paid_response=history_update(client,unchanged,status='Paid',payment_date='2026-10-20',payment_method='Bank Transfer')
+    assert paid_response.status_code==200,paid_response.text
+    paid=paid_response.json()
+    assert paid['paid']==616000 and paid['balance']==0 and paid['status']=='Paid'
+    assert sorted(p['amount'] for p in paid['payments'])==[100000,516000]
+    # A repeated/stale save never records the remaining payment twice.
+    assert history_update(client,unchanged,status='Paid',payment_date='2026-10-20').status_code==400
+    assert len(client.get('/api/invoices/'+paid['id']).json()['payments'])==2
+    assert client.get('/api/dashboard').json()['outstanding']==0
+    assert client.get('/api/reports/outstanding?start=2026-01-01&end=2026-12-31').json()['rows']==[]
+    for payment in paid['payments']:
+        response=client.post('/api/payments/'+payment['id']+'/void',json={'reason':'Correcting received payment'})
+        assert response.status_code==200,response.text
+    assert response.json()['status']=='Unpaid' and response.json()['balance']==616000
+
+
+def test_history_draft_cancel_reopen_and_validation_are_atomic(client):
+    draft=client.post('/api/invoices',json=invoice_payload(client,finalize=False)).json()
+    assert draft['number'] is None
+    for changes in [
+        {'status':'Partially Paid','payment_amount':'0','payment_date':'2026-10-19'},
+        {'status':'Partially Paid','payment_amount':'7000','payment_date':'2026-10-19'},
+        {'status':'Partially Paid','payment_amount':'-1','payment_date':'2026-10-19'},
+        {'status':'Paid','payment_date':'2026-10-18'},
+        {'status':'Paid','payment_date':'not-a-date'},
+        {'status':'Cancelled','reason':''},
+    ]:
+        failed=history_update(client,draft,**changes)
+        assert failed.status_code==400,failed.text
+        assert client.get('/api/invoices/'+draft['id']).json()==draft
+    final=history_update(client,draft,status='Unpaid').json()
+    assert final['number']=='1' and final['status']=='Unpaid'
+    assert history_update(client,final,number='').status_code==400
+    cancelled=history_update(client,final,status='Cancelled',reason='Entered by mistake').json()
+    assert cancelled['status']=='Cancelled' and cancelled['balance']==0
+    reopened=history_update(client,cancelled,status='Unpaid').json()
+    assert reopened['status']=='Unpaid' and reopened['balance']==616000
+    back_to_draft=history_update(client,reopened,status='Draft').json()
+    assert back_to_draft['status']=='Draft'
+    assert client.get('/api/reports/sales?start=2026-01-01&end=2026-12-31').json()['summary']['total']==0
+
+
+def test_invoice_delete_removes_related_rows_and_preserves_other_records(client):
+    payload=invoice_payload(client)
+    item=client.post('/api/items',json={'name':'Shared item','default_rate':'118'}).json()
+    payload['lines']=[{'item_id':item['id'],'description':'Shared item','quantity':'2','rate':'118'}]
+    first=client.post('/api/invoices',json=payload).json()
+    second=client.post('/api/invoices',json=payload).json()
+    paid=history_update(client,first,status='Paid',payment_date='2026-10-19').json()
+    url='/api/invoices/'+first['id']
+    assert client.request('DELETE',url,json={'confirmation':'DELETE'}).status_code==422
+    assert client.request('DELETE',url,json={'confirmation':'yes','version':paid['version']}).status_code==422
+    assert client.request('DELETE',url,json={'confirmation':'DELETE','version':first['version']}).status_code==400
+    assert client.get(url).status_code==200
+    result=client.request('DELETE',url,json={'confirmation':'DELETE','version':paid['version']})
+    assert result.status_code==200,result.text
+    assert client.get(url).status_code==400
+    assert client.get('/api/invoices/'+second['id']).json()==second
+    assert client.get('/api/invoices').json()['total']==1
+    assert client.get('/api/payments').json()['total']==0
+    assert client.get('/api/customers').json()['total']==1 and client.get('/api/items').json()['total']==1
+    with connection() as db:
+        assert db.execute('SELECT count(*) FROM invoice_items WHERE invoice_id=?',(first['id'],)).fetchone()[0]==0
+        assert not db.execute('PRAGMA foreign_key_check').fetchall()
+    audit=client.get('/api/audit').json()['rows'][0]
+    assert audit['action']=='Invoice deleted'
+    assert json.loads(audit['details'])['deleted_payments']==1
+    # Deletion never rewinds the automatic numbering sequence.
+    assert client.post('/api/invoices',json=payload).json()['number']=='3'
+
+
+def test_history_controls_require_owner_csrf_and_same_origin(client):
+    invoice=client.post('/api/invoices',json=invoice_payload(client)).json()
+    edits={'number':'Edited','status':'Unpaid','version':invoice['version']}
+    deletion={'confirmation':'DELETE','version':invoice['version']}
+    csrf=client.headers.pop('X-CSRF-Token')
+    for method,path,body in [('PATCH','/details',edits),('DELETE','',deletion)]:
+        assert client.request(method,'/api/invoices/'+invoice['id']+path,json=body).status_code==403
+    client.headers['X-CSRF-Token']=csrf
+    for method,path,body in [('PATCH','/details',edits),('DELETE','',deletion)]:
+        assert client.request(method,'/api/invoices/'+invoice['id']+path,headers={'Origin':'https://hostile.example'},json=body).status_code==403
+    assert client.get('/api/invoices/'+invoice['id']).json()==invoice
+    client.post('/api/auth/logout',json={})
+    assert client.patch('/api/invoices/'+invoice['id']+'/details',json=edits).status_code==401
+    assert client.request('DELETE','/api/invoices/'+invoice['id'],json=deletion).status_code==401
+
+
+def test_historical_invoice_number_status_and_delete(client):
+    source=xlsx({'Orders':[['Sl.No','Customer Name','Date','Amount'],[10,'Historical customer','2019-01-07',118]]})
+    review=preview(client,'orders',source).json()
+    assert client.post('/api/import/commit',json={'preview_id':review['id'],'selected':[0]}).status_code==200
+    row=client.get('/api/invoices').json()['rows'][0]
+    original=client.get('/api/invoices/'+row['id']).json()
+    updated=history_update(client,original,number='OLD-10',status='Paid',payment_date='2019-01-08')
+    assert updated.status_code==200,updated.text
+    invoice=updated.json()
+    assert invoice['number']=='OLD-10' and invoice['status']=='Paid' and invoice['balance']==0
+    assert invoice['historical']==1 and invoice['taxable']==0 and invoice['lines']==[]
+    assert client.request('DELETE','/api/invoices/'+invoice['id'],json={'confirmation':'DELETE','version':invoice['version']}).status_code==200
+    assert client.get('/api/invoices').json()['total']==0 and client.get('/api/payments').json()['total']==0
